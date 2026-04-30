@@ -2182,7 +2182,7 @@ export default function Home() {
           inviteCode: "",
         });
         setAuthVerificationCode("");
-        setAuthMessage("We sent you a 6 digit code. Enter it to finish signing in.");
+        setAuthMessage("We sent you a verification code. Enter it to finish signing in.");
         setAuthPassword("");
         return;
       }
@@ -2259,8 +2259,8 @@ export default function Home() {
       setAuthConfirmPassword("");
       setAuthMessage(
         inviteCode
-          ? "Account created. We sent a 6 digit verification code, then we will join your invite after you confirm it."
-          : "Account created. We sent a 6 digit verification code to finish your sign-up.",
+          ? "Account created. We sent a verification code, then we will join your invite after you confirm it."
+          : "Account created. We sent a verification code to finish your sign-up.",
       );
     } catch (error) {
       setAuthMessage(error instanceof Error ? error.message : "Could not create the account.");
@@ -2315,7 +2315,7 @@ export default function Home() {
 
     const code = authVerificationCode.trim();
     if (!code) {
-      setAuthMessage("Enter the 6 digit code first.");
+      setAuthMessage("Enter the verification code first.");
       return;
     }
 
@@ -2367,7 +2367,7 @@ export default function Home() {
 
     try {
       await sendEmailCode(authVerification.email);
-      setAuthMessage("We sent a fresh 6 digit code.");
+      setAuthMessage("We sent a fresh verification code.");
     } catch (error) {
       setAuthMessage(error instanceof Error ? error.message : "Could not resend the code.");
     } finally {
@@ -3978,7 +3978,7 @@ export default function Home() {
       }
       setSettingsMessage(
         nextEnabled
-          ? "Email 2FA is on. We will send a 6 digit code when you sign in."
+          ? "Email 2FA is on. We will send a verification code when you sign in."
           : "Email 2FA is off.",
       );
     } catch (error) {
@@ -6224,7 +6224,7 @@ export default function Home() {
               </div>
               <h2 className="mt-2 text-2xl font-semibold">
                 {authVerification
-                  ? "Enter your 6 digit code"
+                  ? "Enter your verification code"
                   : authMode === "signIn"
                     ? "Use your real NoNameStudy account"
                     : "Create a NoNameStudy account"}
@@ -6241,8 +6241,8 @@ export default function Home() {
                   <>
                     <input
                       value={authVerificationCode}
-                      onChange={(event) => setAuthVerificationCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
-                      placeholder="6 digit code"
+                      onChange={(event) => setAuthVerificationCode(event.target.value.replace(/\D/g, "").slice(0, 8))}
+                      placeholder="Verification code"
                       inputMode="numeric"
                       className="h-11 w-full rounded-lg border border-black/10 bg-[#fbfaf7] px-4 tracking-[0.3em] outline-none transition focus:border-[#5b7cfa]"
                     />
@@ -9744,7 +9744,7 @@ export default function Home() {
                 <div className="text-sm text-black/55">Security</div>
                 <h3 className="mt-2 text-xl font-semibold text-[#1a1b1f]">Email 2FA</h3>
                 <p className="mt-3 max-w-2xl text-sm leading-6 text-black/65">
-                  When signing in, we will send you a 6 digit code to your email before access is finished.
+                  When signing in, we will send you a verification code to your email before access is finished.
                 </p>
 
                 <div className="mt-5 rounded-lg border border-black/10 bg-[#fbfaf7] px-4 py-4">
@@ -10357,8 +10357,8 @@ export default function Home() {
               </h3>
               <p className="mt-3 text-sm leading-6 text-black/65">
                 {twoFactorConfirmation.nextEnabled
-                  ? "When signing in, we will send you a 6 digit code to your email."
-                  : "Email sign-in will stop asking for the 6 digit code."}
+                  ? "When signing in, we will send you a verification code to your email."
+                  : "Email sign-in will stop asking for the verification code."}
               </p>
               <div className="mt-5 grid grid-cols-2 gap-3">
                 <button
