@@ -1,0 +1,13 @@
+node_modules/
+.next/
+.expo/
+dist/
+coverage/
+.env
+.env.local
+apps/web/.next/
+apps/mobile/.expo/
+apps/mobile/dist/
+apps/web/node_modules/
+apps/mobile/node_modules/
+*.log
