@@ -2,8 +2,8 @@
 /* eslint-disable react-hooks/set-state-in-effect, react-hooks/exhaustive-deps, react/no-unescaped-entities */
 
 import Image from "next/image";
+import katex from "katex";
 import {
-  getCitationLabels,
   type AttemptEvaluation,
   type Material,
   type PracticeQuestion,
@@ -443,6 +443,13 @@ interface PersistedStudyEventPayload {
   description: string;
 }
 
+interface DailyPlanItem {
+  id: string;
+  title: string;
+  startTime: string;
+  endTime: string;
+}
+
 const publicSupabaseEnv = getPublicSupabaseEnv();
 const pendingGoogleInviteStorageKey = "nonamestudy-pending-google-invite";
 const activeGroupStorageKey = "nonamestudy-active-group-id";
@@ -450,6 +457,7 @@ const themeModeStorageKey = "nonamestudy-theme-mode";
 const homeworkStorageKey = "nonamestudy-homeworks";
 const contactInfoStorageKey = "nonamestudy-contact-info";
 const eventsStorageKey = "nonamestudy-events";
+const dailyPlansStorageKey = "nonamestudy-daily-plans";
 const readNotificationsStorageKey = "nonamestudy-read-notifications";
 const deletedNotificationsStorageKey = "nonamestudy-deleted-notifications";
 const ownerEmail = "zavhaasaruul@gmail.com";
@@ -561,6 +569,58 @@ function formatDate(value: string | null) {
   return new Date(value).toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
+  });
+}
+
+function timeValueToMinutes(value: string) {
+  const [hoursText, minutesText] = value.split(":");
+  const hours = Number(hoursText);
+  const minutes = Number(minutesText);
+
+  if (!Number.isFinite(hours) || !Number.isFinite(minutes)) {
+    return null;
+  }
+
+  return hours * 60 + minutes;
+}
+
+function compareDailyPlans(left: DailyPlanItem, right: DailyPlanItem) {
+  return (timeValueToMinutes(left.startTime) ?? 0) - (timeValueToMinutes(right.startTime) ?? 0);
+}
+
+function formatDailyPlanWindow(plan: DailyPlanItem) {
+  return `${plan.startTime} - ${plan.endTime}`;
+}
+
+function renderTextWithFormulas(text: string) {
+  const parts = text.split(/(\$\$[\s\S]+?\$\$|\$[^$\n]+\$)/g);
+
+  return parts.map((part, index) => {
+    if (part.startsWith("$$") && part.endsWith("$$") && part.length > 4) {
+      const formula = part.slice(2, -2).trim();
+      const html = katex.renderToString(formula, { displayMode: true, throwOnError: false });
+      return (
+        <div
+          key={`math-block-${index}`}
+          className="my-2 overflow-x-auto"
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+      );
+    }
+
+    if (part.startsWith("$") && part.endsWith("$") && part.length > 2) {
+      const formula = part.slice(1, -1).trim();
+      const html = katex.renderToString(formula, { displayMode: false, throwOnError: false });
+      return (
+        <span
+          key={`math-inline-${index}`}
+          className="inline-block align-middle"
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+      );
+    }
+
+    return <span key={`text-${index}`}>{part}</span>;
   });
 }
 
@@ -989,6 +1049,7 @@ export default function Home() {
   const [turningInMaterialId, setTurningInMaterialId] = useState<string | null>(null);
   const [isMaterialUploadChoiceOpen, setIsMaterialUploadChoiceOpen] = useState(false);
   const [isTextMaterialModalOpen, setIsTextMaterialModalOpen] = useState(false);
+  const [isTextMaterialPreviewOpen, setIsTextMaterialPreviewOpen] = useState(true);
   const [textMaterialTitle, setTextMaterialTitle] = useState("");
   const [textMaterialBody, setTextMaterialBody] = useState("");
   const [materialPreview, setMaterialPreview] = useState<MaterialPreviewState | null>(null);
@@ -1122,6 +1183,12 @@ export default function Home() {
     thirdPrize: "1000 MNT",
     description: "Top students this week receive rewards.",
   });
+  const [dailyPlans, setDailyPlans] = useState<DailyPlanItem[]>([]);
+  const [planDraftTitle, setPlanDraftTitle] = useState("");
+  const [planDraftStartTime, setPlanDraftStartTime] = useState("11:00");
+  const [planDraftEndTime, setPlanDraftEndTime] = useState("12:00");
+  const [planMessage, setPlanMessage] = useState<string | null>(null);
+  const [welcomeHomeworkIndex, setWelcomeHomeworkIndex] = useState(0);
   const supabaseConfigured = publicSupabaseEnv.isConfigured;
   const projectHost = publicSupabaseEnv.url ? new URL(publicSupabaseEnv.url).host : "Not configured";
 
@@ -1161,6 +1228,56 @@ export default function Home() {
       window.clearInterval(intervalId);
     };
   }, []);
+
+  useEffect(() => {
+    const viewerId = liveState?.viewer.id;
+    const studentViewer = liveState?.viewer.role === "student";
+
+    if (typeof window === "undefined" || !viewerId || !studentViewer) {
+      setDailyPlans([]);
+      return;
+    }
+
+    try {
+      const stored = window.localStorage.getItem(`${dailyPlansStorageKey}:${viewerId}`);
+      if (!stored) {
+        setDailyPlans([]);
+        return;
+      }
+
+      const parsed = JSON.parse(stored) as DailyPlanItem[];
+      setDailyPlans(
+        Array.isArray(parsed)
+          ? parsed
+              .filter(
+                (item) =>
+                  item &&
+                  typeof item.id === "string" &&
+                  typeof item.title === "string" &&
+                  typeof item.startTime === "string" &&
+                  typeof item.endTime === "string",
+              )
+              .sort(compareDailyPlans)
+          : [],
+      );
+    } catch {
+      setDailyPlans([]);
+    }
+  }, [liveState?.viewer.id, liveState?.viewer.role]);
+
+  useEffect(() => {
+    const viewerId = liveState?.viewer.id;
+    const studentViewer = liveState?.viewer.role === "student";
+
+    if (typeof window === "undefined" || !viewerId || !studentViewer) {
+      return;
+    }
+
+    window.localStorage.setItem(
+      `${dailyPlansStorageKey}:${viewerId}`,
+      JSON.stringify(dailyPlans),
+    );
+  }, [dailyPlans, liveState?.viewer.id, liveState?.viewer.role]);
 
   useEffect(() => {
     if (typeof window === "undefined") {
@@ -1509,6 +1626,50 @@ export default function Home() {
       }),
     [studentHomeworkItems],
   );
+  const sortedDailyPlans = useMemo(
+    () => [...dailyPlans].sort(compareDailyPlans),
+    [dailyPlans],
+  );
+  const currentPlanMinutes =
+    secondScreenNow instanceof Date
+      ? secondScreenNow.getHours() * 60 + secondScreenNow.getMinutes()
+      : null;
+  const ongoingDailyPlan =
+    currentPlanMinutes === null
+      ? null
+      : sortedDailyPlans.find((plan) => {
+          const start = timeValueToMinutes(plan.startTime);
+          const end = timeValueToMinutes(plan.endTime);
+          if (start === null || end === null) {
+            return false;
+          }
+
+          return currentPlanMinutes >= start && currentPlanMinutes < end;
+        }) ?? null;
+  const welcomeHomeworkItems = useMemo(
+    () => (upcomingHomeworkItems.length > 0 ? upcomingHomeworkItems : studentHomeworkItems),
+    [studentHomeworkItems, upcomingHomeworkItems],
+  );
+  const activeWelcomeHomework =
+    welcomeHomeworkItems.length === 0
+      ? null
+      : welcomeHomeworkItems[
+          ((welcomeHomeworkIndex % welcomeHomeworkItems.length) + welcomeHomeworkItems.length) %
+            welcomeHomeworkItems.length
+        ];
+  const activeWelcomeHomeworkPosition =
+    welcomeHomeworkItems.length === 0
+      ? 0
+      : ((welcomeHomeworkIndex % welcomeHomeworkItems.length) + welcomeHomeworkItems.length) %
+          welcomeHomeworkItems.length;
+  useEffect(() => {
+    if (welcomeHomeworkItems.length === 0) {
+      setWelcomeHomeworkIndex(0);
+      return;
+    }
+
+    setWelcomeHomeworkIndex((current) => current % welcomeHomeworkItems.length);
+  }, [welcomeHomeworkItems.length]);
   const leaderboard = liveState?.leaderboard ?? {
     viewerRank: null,
     totalStudents: 0,
@@ -2777,6 +2938,45 @@ export default function Home() {
           ],
     );
     setHomeworkMessage("Marked as read.");
+  }
+
+  function handleAddDailyPlan() {
+    const title = planDraftTitle.trim();
+    const start = planDraftStartTime.trim();
+    const end = planDraftEndTime.trim();
+    const startMinutes = timeValueToMinutes(start);
+    const endMinutes = timeValueToMinutes(end);
+
+    if (!title) {
+      setPlanMessage("Add a plan title first.");
+      return;
+    }
+
+    if (startMinutes === null || endMinutes === null || startMinutes >= endMinutes) {
+      setPlanMessage("Pick a valid start and end time.");
+      return;
+    }
+
+    setDailyPlans((current) =>
+      [
+        ...current,
+        {
+          id: `plan-${Date.now()}`,
+          title,
+          startTime: start,
+          endTime: end,
+        },
+      ].sort(compareDailyPlans),
+    );
+    setPlanDraftTitle("");
+    setPlanDraftStartTime("11:00");
+    setPlanDraftEndTime("12:00");
+    setPlanMessage("Plan saved.");
+  }
+
+  function handleRemoveDailyPlan(planId: string) {
+    setDailyPlans((current) => current.filter((plan) => plan.id !== planId));
+    setPlanMessage("Plan removed.");
   }
 
   async function handleSaveContactInfo() {
@@ -4318,7 +4518,6 @@ export default function Home() {
         error?: string;
         message?: string;
         evaluation?: AttemptEvaluation;
-        provider?: string;
       };
       if (!response.ok) {
         throw new Error(payload.error ?? "Could not submit this test.");
@@ -4326,9 +4525,7 @@ export default function Home() {
 
       setEvaluation(payload.evaluation ?? null);
       setStudentTestMessage(
-        payload.evaluation
-          ? `Test submitted and graded by ${payload.provider ?? "AI"}.`
-          : payload.message ?? "Test submitted.",
+        payload.evaluation ? "Test submitted and graded." : payload.message ?? "Test submitted.",
       );
       setAnswerState({});
       setActiveStudentTestId(null);
@@ -4951,12 +5148,14 @@ export default function Home() {
 
               {materialPreview.kind === "text" ? (
                 <div className="rounded-lg border border-black/10 bg-[#fbfaf7] px-4 py-4">
-                  <pre
+                  <div
                     className="whitespace-pre-wrap break-words font-sans leading-6 text-black/75"
                     style={{ fontSize: `${0.875 * materialPreviewZoom}rem` }}
                   >
-                    {materialPreview.text || "This text material is empty."}
-                  </pre>
+                    {materialPreview.text
+                      ? renderTextWithFormulas(materialPreview.text)
+                      : "This text material is empty."}
+                  </div>
                 </div>
               ) : null}
 
@@ -4996,8 +5195,8 @@ export default function Home() {
             </h2>
             <p className="mt-3 text-sm leading-6 text-black/65">
               {deleteConfirmation.step === 1
-                ? `You're about to remove "${deleteConfirmation.title}" from this study group. Students will no longer see it in their study materials list, and it will stop being available for future grounded feedback.`
-                : `"${deleteConfirmation.title}" and its processed study chunks will be deleted from NoNameStudy. Existing saved attempts will stay, but this material will no longer be available as a source. Please confirm one more time before we remove it.`}
+                ? `You're about to remove "${deleteConfirmation.title}" from this study group. Students will no longer see it in their study materials list.`
+                : `"${deleteConfirmation.title}" will be deleted from NoNameStudy. Existing saved attempts will stay, but this material will no longer be available in the library. Please confirm one more time before we remove it.`}
             </p>
             <div className="mt-6 flex flex-wrap justify-end gap-2">
               <button
@@ -5052,7 +5251,7 @@ export default function Home() {
                 <input
                   type="file"
                   multiple
-                  accept="image/*"
+                  accept="image/*,.heic,.heif"
                   className="hidden"
                   onChange={handleFilesSelected}
                   disabled={isUploadingMaterials}
@@ -5085,12 +5284,38 @@ export default function Home() {
                 placeholder="Material name"
                 className="h-11 rounded-lg border border-black/10 bg-[#fbfaf7] px-4 text-sm outline-none transition focus:border-[#5b7cfa]"
               />
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-black/10 bg-[#fbfaf7] px-4 py-3 text-sm text-black/65">
+                <div className="min-w-0">
+                  Use <span className="font-mono">$...$</span> for inline formulas and{" "}
+                  <span className="font-mono">$$...$$</span> for blocks. Example:{" "}
+                  <span className="font-mono">$$ax^2 + bx + c = 0$$</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsTextMaterialPreviewOpen((current) => !current)}
+                  className="inline-flex h-9 shrink-0 items-center justify-center rounded-lg border border-black/10 bg-white px-3 text-sm font-medium text-black/70 transition hover:bg-black/[0.03]"
+                >
+                  {isTextMaterialPreviewOpen ? "Hide preview" : "Show preview"}
+                </button>
+              </div>
               <textarea
                 value={textMaterialBody}
                 onChange={(event) => setTextMaterialBody(event.target.value)}
                 placeholder="Paste or type the study material here"
                 className="min-h-56 rounded-lg border border-black/10 bg-[#fbfaf7] px-4 py-3 text-sm leading-6 outline-none transition focus:border-[#5b7cfa]"
               />
+              {isTextMaterialPreviewOpen ? (
+                <div className="rounded-lg border border-black/10 bg-[#fbfaf7] px-4 py-4">
+                  <div className="text-xs font-semibold uppercase tracking-[0.12em] text-black/45">
+                    Preview
+                  </div>
+                  <div className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-black/75">
+                    {textMaterialBody.trim()
+                      ? renderTextWithFormulas(textMaterialBody)
+                      : "Start typing to preview formulas."}
+                  </div>
+                </div>
+              ) : null}
             </div>
             <div className="mt-5 flex flex-wrap justify-end gap-2">
               <button
@@ -6011,9 +6236,7 @@ export default function Home() {
       <section className="border-b border-black/10 bg-[#f1ede3]">
         <div className="mx-auto flex w-full max-w-7xl flex-col gap-8 px-5 py-8 sm:px-8 lg:px-10">
           <header
-            className={`flex flex-col gap-4 rounded-lg border border-black/10 bg-white/80 px-4 py-4 shadow-[0_10px_26px_rgba(26,27,31,0.06)] sm:flex-row sm:items-center sm:justify-between ${
-              session && liveState && !isSidebarOpen ? "pl-16 sm:pl-[4.5rem] lg:pl-4" : ""
-            }`}
+            className="flex flex-col gap-4 rounded-lg border border-black/10 bg-white/80 px-4 py-4 shadow-[0_10px_26px_rgba(26,27,31,0.06)] sm:flex-row sm:items-center sm:justify-between"
           >
             <div className="flex min-w-0 flex-1 items-center gap-4">
               <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#1a1b1f] text-sm font-semibold text-white ring-4 ring-[#f1ede3]">
@@ -6844,40 +7067,125 @@ export default function Home() {
                           How was your day?
                         </h2>
                         <p className="mt-3 max-w-2xl text-sm leading-6 text-black/65">
-                          Hello, {homeGreetingName}. Check your homework list before jumping into materials or tests.
+                          Build your day with simple study blocks and keep the current one in sight.
                         </p>
-                      </div>
-                      <div className="grid gap-3 px-5 py-5 sm:grid-cols-3">
-                        <button
-                          type="button"
-                          onClick={() => setSurface("materials")}
-                          className="rounded-lg border border-black/10 bg-[#fbfaf7] px-4 py-4 text-left transition hover:bg-black/[0.03]"
-                        >
-                          <div className="text-sm text-black/55">Materials</div>
-                          <div className="mt-2 text-2xl font-semibold text-[#1a1b1f]">{materials.length}</div>
-                          <div className="mt-1 text-sm text-black/55">Open study files</div>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setSurface("student")}
-                          className="rounded-lg border border-black/10 bg-[#fbfaf7] px-4 py-4 text-left transition hover:bg-black/[0.03]"
-                        >
-                          <div className="text-sm text-black/55">Practice</div>
-                          <div className="mt-2 text-2xl font-semibold text-[#1a1b1f]">{practiceSets.length}</div>
-                          <div className="mt-1 text-sm text-black/55">Open live tests</div>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setSurface("leaderboard")}
-                          className="rounded-lg border border-black/10 bg-[#fbfaf7] px-4 py-4 text-left transition hover:bg-black/[0.03]"
-                        >
-                          <div className="text-sm text-black/55">Progress</div>
-                          <div className="mt-2 text-2xl font-semibold text-[#1a1b1f]">
-                            {currentStudent?.attemptsCount ?? 0}
+                        <div className="mt-5 rounded-xl border border-[#cfd8ff] bg-white/75 px-4 py-4 shadow-[0_8px_24px_rgba(61,88,200,0.08)]">
+                          <div className="text-xs font-semibold uppercase tracking-[0.12em] text-[#3d58c8]">
+                            Ongoing plan
                           </div>
-                          <div className="mt-1 text-sm text-black/55">Saved attempts</div>
+                          {ongoingDailyPlan ? (
+                            <div className="mt-2">
+                              <div className="text-lg font-semibold text-[#1a1b1f]">
+                                {formatDailyPlanWindow(ongoingDailyPlan)} {ongoingDailyPlan.title}
+                              </div>
+                              <div className="mt-1 text-sm text-[#3d58c8]">Ongoing</div>
+                            </div>
+                          ) : (
+                            <div className="mt-2 text-sm text-black/60">
+                              No plan is ongoing right now.
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      <div className="space-y-3 px-5 py-5">
+                        <div className="flex items-center justify-between gap-3">
+                          <div>
+                            <div className="text-sm text-black/55">Plans</div>
+                            <div className="mt-1 text-xl font-semibold text-[#1a1b1f]">
+                              {sortedDailyPlans.length} today
+                            </div>
+                          </div>
+                          <div className="rounded-full bg-[#f7f5ef] px-3 py-1 text-sm font-medium text-black/60">
+                            {ongoingDailyPlan ? "In progress" : "Ready"}
+                          </div>
+                        </div>
+                        {sortedDailyPlans.length === 0 ? (
+                          <div className="rounded-lg border border-dashed border-black/10 px-4 py-5 text-sm leading-6 text-black/55">
+                            Add your first study block below.
+                          </div>
+                        ) : (
+                          sortedDailyPlans.map((plan) => (
+                            <div
+                              key={plan.id}
+                              className={`flex items-center justify-between gap-3 rounded-lg border px-4 py-4 ${
+                                ongoingDailyPlan?.id === plan.id
+                                  ? "border-[#b8c8ff] bg-[#f5f8ff]"
+                                  : "border-black/10 bg-[#fbfaf7]"
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="text-sm text-black/50">{formatDailyPlanWindow(plan)}</div>
+                                <div className="truncate font-medium text-[#1a1b1f]">{plan.title}</div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveDailyPlan(plan.id)}
+                                className="inline-flex h-9 items-center justify-center rounded-lg border border-rose-200 bg-white px-3 text-sm font-medium text-rose-600 transition hover:bg-rose-50"
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="rounded-lg border border-black/10 bg-white px-5 py-5">
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <div className="text-sm text-black/55">Plan editor</div>
+                          <h3 className="mt-1 text-xl font-semibold text-[#1a1b1f]">Add a study block</h3>
+                        </div>
+                        <div className="rounded-full bg-[#f7f5ef] px-3 py-1 text-sm font-medium text-black/60">
+                          Daily
+                        </div>
+                      </div>
+
+                      <div className="mt-5 grid gap-3 sm:grid-cols-[1.3fr_0.7fr_0.7fr_auto]">
+                        <input
+                          value={planDraftTitle}
+                          onChange={(event) => {
+                            setPlanDraftTitle(event.target.value);
+                            if (planMessage) {
+                              setPlanMessage(null);
+                            }
+                          }}
+                          placeholder="Do homework"
+                          className="h-11 rounded-lg border border-black/10 bg-[#fbfaf7] px-4 outline-none transition focus:border-[#5b7cfa]"
+                        />
+                        <input
+                          type="time"
+                          value={planDraftStartTime}
+                          onChange={(event) => {
+                            setPlanDraftStartTime(event.target.value);
+                            if (planMessage) {
+                              setPlanMessage(null);
+                            }
+                          }}
+                          className="h-11 rounded-lg border border-black/10 bg-[#fbfaf7] px-4 outline-none transition focus:border-[#5b7cfa]"
+                        />
+                        <input
+                          type="time"
+                          value={planDraftEndTime}
+                          onChange={(event) => {
+                            setPlanDraftEndTime(event.target.value);
+                            if (planMessage) {
+                              setPlanMessage(null);
+                            }
+                          }}
+                          className="h-11 rounded-lg border border-black/10 bg-[#fbfaf7] px-4 outline-none transition focus:border-[#5b7cfa]"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleAddDailyPlan}
+                          className="inline-flex h-11 items-center justify-center rounded-lg bg-[#1a1b1f] px-4 text-sm font-medium text-white transition hover:bg-black"
+                        >
+                          Save
                         </button>
                       </div>
+                      {planMessage ? (
+                        <div className="mt-3 text-sm text-black/60">{planMessage}</div>
+                      ) : null}
                     </div>
                   </div>
 
@@ -6888,60 +7196,112 @@ export default function Home() {
                         <h3 className="mt-1 text-xl font-semibold text-[#1a1b1f]">Due dates</h3>
                       </div>
                       <div className="rounded-full bg-[#f7f5ef] px-3 py-1 text-sm font-medium text-black/60">
-                        {upcomingHomeworkItems.length} soon
+                        {welcomeHomeworkItems.length} total
                       </div>
                     </div>
 
                     <div className="mt-5 space-y-3">
-                      {upcomingHomeworkItems.length === 0 ? (
-                        <div className="rounded-lg border border-dashed border-black/10 px-4 py-5 text-sm leading-6 text-black/55">
-                          No homework is due in the next 2 days.
-                        </div>
-                      ) : (
-                        upcomingHomeworkItems.map((homework) => (
-                          <div
-                            key={homework.id}
-                            className="grid gap-3 rounded-lg border border-black/10 bg-[#fbfaf7] px-4 py-4 sm:grid-cols-[1fr_auto_auto]"
-                          >
-                            <div>
+                      {activeWelcomeHomework ? (
+                        <div className="rounded-lg border border-black/10 bg-[#fbfaf7] px-4 py-4">
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
                               <div className="flex flex-wrap items-center gap-2">
-                                <div className="font-medium text-[#1a1b1f]">{homework.title}</div>
+                                <div className="font-medium text-[#1a1b1f]">{activeWelcomeHomework.title}</div>
                                 <div className="rounded-full bg-white px-2.5 py-1 text-xs font-medium text-black/55">
-                                  {homework.groupName}
+                                  {activeWelcomeHomework.groupName}
                                 </div>
                                 <div className="rounded-full bg-white px-2.5 py-1 text-xs font-medium text-black/55">
-                                  {homework.attachmentType === "image" ? "Image" : "Text"}
+                                  {activeWelcomeHomework.attachmentType === "image" ? "Image" : "Text"}
                                 </div>
-                                {viewer && homework.readStudentIds.includes(viewer.id) ? (
+                                {viewer && activeWelcomeHomework.readStudentIds.includes(viewer.id) ? (
                                   <div className="rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-medium text-emerald-800">
                                     Read
                                   </div>
                                 ) : null}
                               </div>
                               <div className="mt-2 text-sm text-black/55">
-                                  {formatHomeworkTimeLeft(homework.dueDate)} · {formatHomeworkDueDate(homework.dueDate)}
+                                {formatHomeworkTimeLeft(activeWelcomeHomework.dueDate)} ·{" "}
+                                {formatHomeworkDueDate(activeWelcomeHomework.dueDate)}
                               </div>
                               <div className="mt-1 text-sm text-black/55">
-                                Category: {getCategoryLabel(homework.topicId)}
+                                Category: {getCategoryLabel(activeWelcomeHomework.topicId)}
                               </div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setWelcomeHomeworkIndex(
+                                    (current) => current - 1 + welcomeHomeworkItems.length,
+                                  )
+                                }
+                                className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-black/10 bg-white text-black/70 transition hover:bg-black/[0.03]"
+                                aria-label="Previous homework"
+                              >
+                                <svg
+                                  aria-hidden="true"
+                                  viewBox="0 0 24 24"
+                                  className="h-4 w-4"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  strokeWidth="2"
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                >
+                                  <path d="m15 18-6-6 6-6" />
+                                </svg>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setWelcomeHomeworkIndex((current) => current + 1)}
+                                className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-black/10 bg-white text-black/70 transition hover:bg-black/[0.03]"
+                                aria-label="Next homework"
+                              >
+                                <svg
+                                  aria-hidden="true"
+                                  viewBox="0 0 24 24"
+                                  className="h-4 w-4"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  strokeWidth="2"
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                >
+                                  <path d="m9 18 6-6-6-6" />
+                                </svg>
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto_auto]">
+                            <div className="text-sm text-black/55">
+                              {welcomeHomeworkItems.length > 1
+                                ? `${activeWelcomeHomeworkPosition + 1} of ${welcomeHomeworkItems.length}`
+                                : "1 homework"}
                             </div>
                             <button
                               type="button"
-                              onClick={() => setHomeworkPreview(homework)}
+                              onClick={() => setHomeworkPreview(activeWelcomeHomework)}
                               className="inline-flex h-10 items-center justify-center rounded-lg border border-black/10 bg-white px-3 text-sm font-medium text-black/70 transition hover:bg-black/[0.03]"
                             >
                               Open
                             </button>
                             <button
                               type="button"
-                              onClick={() => handleMarkHomeworkRead(homework.id)}
-                              disabled={viewer ? homework.readStudentIds.includes(viewer.id) : true}
+                              onClick={() => handleMarkHomeworkRead(activeWelcomeHomework.id)}
+                              disabled={viewer ? activeWelcomeHomework.readStudentIds.includes(viewer.id) : true}
                               className="inline-flex h-10 items-center justify-center rounded-lg bg-[#5b7cfa] px-3 text-sm font-medium text-white transition hover:bg-[#4a69de] disabled:cursor-not-allowed disabled:opacity-60"
                             >
-                              {viewer && homework.readStudentIds.includes(viewer.id) ? "Read" : "Mark as read"}
+                              {viewer && activeWelcomeHomework.readStudentIds.includes(viewer.id)
+                                ? "Read"
+                                : "Mark as read"}
                             </button>
                           </div>
-                        ))
+                        </div>
+                      ) : (
+                        <div className="rounded-lg border border-dashed border-black/10 px-4 py-5 text-sm leading-6 text-black/55">
+                          No homework is ready yet.
+                        </div>
                       )}
                     </div>
                     <button
@@ -7200,7 +7560,7 @@ export default function Home() {
               </div>
 
               <div className="rounded-lg border border-black/10 bg-white px-5 py-5">
-                <div className="text-sm text-black/55">AI review</div>
+                <div className="text-sm text-black/55">Latest review</div>
                 {evaluation ? (
                   <div className="mt-4 space-y-4">
                     <div className="rounded-lg bg-[#f7f5ef] px-4 py-4">
@@ -7222,15 +7582,12 @@ export default function Home() {
                         </div>
                         <p className="mt-2 text-sm leading-6 text-black/75">{feedback.summary}</p>
                         <p className="mt-2 text-sm leading-6 text-black/65">{feedback.explanation}</p>
-                        <div className="mt-3 text-sm text-black/55">
-                          Sources: {feedback.citations.length > 0 ? getCitationLabels(feedback.citations) : "No matching excerpt"}
-                        </div>
                       </div>
                     ))}
                   </div>
                 ) : (
                   <div className="mt-4 text-sm leading-6 text-black/60">
-                    Submit the practice set to save a real attempt and generate grounded feedback.
+                    Submit the practice set to save a real attempt and review the result.
                   </div>
                 )}
               </div>
@@ -7353,7 +7710,7 @@ export default function Home() {
                     <div className="text-sm text-black/55">Study materials</div>
                     <h2 className="mt-1 text-2xl font-semibold">Ready references for this group</h2>
                     <p className="mt-2 max-w-2xl text-sm leading-6 text-black/65">
-                      Open the materials your admin uploaded for this group. These are the references NoNameStudy can use for grounded feedback and study review.
+                      Open the materials your admin uploaded for this group.
                     </p>
                   </div>
                   <div className="rounded-lg bg-[#f7f5ef] px-4 py-3 text-sm text-black/65">
@@ -7481,7 +7838,7 @@ export default function Home() {
                     Open the files your group uses before taking a live test or practice set.
                   </div>
                   <div className="rounded-lg bg-[#fbfaf7] px-4 py-4">
-                    Ready materials are the references used when NoNameStudy explains mistakes and improvement areas.
+                    Ready materials are the files your group can open before studying or taking tests.
                   </div>
                   <div className="rounded-lg bg-[#fbfaf7] px-4 py-4">
                     If something is missing, your admin can upload more materials and organize them by category.
@@ -8724,7 +9081,7 @@ export default function Home() {
                 <div className="mt-5 max-h-[40rem] space-y-3 overflow-y-auto pr-1">
                   {materials.length === 0 ? (
                     <div className="rounded-lg border border-dashed border-black/10 px-4 py-5 text-sm text-black/55">
-                      No study materials are saved yet. Upload one and turn it in to start grounding feedback.
+                      No study materials are saved yet. Upload one and turn it in to open it here.
                     </div>
                   ) : (
                     sortPinnedFirst(materials).map((material) => (
@@ -9850,7 +10207,7 @@ export default function Home() {
                     <div className="mt-2 text-2xl font-semibold">
                       {materials.filter((material) => material.status === "ready").length}
                     </div>
-                    <div className="mt-1 text-sm text-black/55">Available for grounded feedback</div>
+                    <div className="mt-1 text-sm text-black/55">Available in this group</div>
                   </div>
                 </div>
 
@@ -9917,7 +10274,7 @@ export default function Home() {
                   </div>
                   <div className="rounded-lg bg-[#fbfaf7] px-4 py-4">
                     <span className="font-medium text-black">POST /api/evaluate</span>
-                    <div>Saves attempts, question scores, AI feedback, mastery snapshots, and result notifications for the signed-in student.</div>
+                    <div>Saves attempts, question scores, mastery snapshots, and result notifications for the signed-in student.</div>
                   </div>
                   <div className="rounded-lg bg-[#fbfaf7] px-4 py-4">
                     <span className="font-medium text-black">POST /api/admin/students</span>

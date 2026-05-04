@@ -1,5 +1,4 @@
 import {
-  type EvaluationCitation,
   type MaterialFormat,
   type NotificationEvent,
   type PracticeQuestion,
@@ -98,17 +97,6 @@ interface QuestionAttemptRow {
   text_answer: string | null;
   auto_score: number | null;
   max_score: number | null;
-}
-
-interface AIFeedbackRow {
-  attempt_id: string;
-  question_attempt_id: string;
-  summary: string;
-  explanation: string;
-  improvement_steps: string[] | null;
-  weak_topics: string[] | null;
-  citations: EvaluationCitation[] | null;
-  insufficient_source: boolean;
 }
 
 interface TopicMasteryRow {
@@ -366,8 +354,7 @@ function toLiveQuestion(
       topicId: question.topic_id,
       prompt: question.prompt,
       difficulty: question.difficulty,
-      explanation:
-        "This answer is checked against the uploaded study material and the saved correct option.",
+      explanation: "This answer is checked against the saved correct option.",
       correctOptionId: question.correct_option_id ?? "",
       options: optionRows
         .filter((option) => option.question_id === question.id)
@@ -389,6 +376,31 @@ function toLiveQuestion(
     rubric: question.rubric ?? [],
     modelAnswer: question.correct_answer_text ?? "",
   };
+}
+
+function buildQuestionResultSummary(questionAttempt: QuestionAttemptRow) {
+  const score = questionAttempt.auto_score ?? 0;
+  const maxScore = questionAttempt.max_score ?? 0;
+  return score >= maxScore ? "Correct answer." : "Needs review.";
+}
+
+function buildQuestionResultExplanation(
+  question: PracticeQuestion | undefined,
+  questionAttempt: QuestionAttemptRow,
+) {
+  const score = questionAttempt.auto_score ?? 0;
+  const maxScore = questionAttempt.max_score ?? 0;
+  const isCorrect = score >= maxScore;
+
+  if (question?.type === "multiple_choice") {
+    return isCorrect
+      ? "This answer matches the saved correct option."
+      : "This answer does not match the saved correct option.";
+  }
+
+  return isCorrect
+    ? "This answer covers the expected reasoning and final answer."
+    : "Add clearer reasoning and make the final answer more complete.";
 }
 
 function parseMaterialPinState(body: string): { materialId: string; isPinned: boolean } | null {
@@ -494,7 +506,6 @@ export async function getLiveGroupState(
     materialResult,
     attemptResult,
     questionAttemptResult,
-    aiFeedbackResult,
     masteryResult,
     notificationResult,
     globalAnnouncementResult,
@@ -524,7 +535,6 @@ export async function getLiveGroupState(
     supabase.from("materials").select("id, group_id, topic_id, title, format, ingestion_status, page_count, created_at, uploaded_by, storage_path").eq("group_id", group.id).order("created_at", { ascending: false }),
     supabase.from("attempts").select("id, practice_set_id, group_id, student_id, total_score, max_score, score_percent, submitted_at").eq("group_id", group.id).order("submitted_at", { ascending: false }),
     supabase.from("question_attempts").select("id, attempt_id, question_id, selected_option_id, text_answer, auto_score, max_score"),
-    supabase.from("ai_feedback").select("attempt_id, question_attempt_id, summary, explanation, improvement_steps, weak_topics, citations, insufficient_source"),
     supabase.from("topic_mastery_snapshots").select("student_id, topic_id, mastery_score, weak_signal_count, snapshot_at").eq("group_id", group.id),
     supabase.from("notification_events").select("id, event_type, user_id, title, body, created_at").eq("group_id", group.id).order("created_at", { ascending: false }).limit(100),
     supabase
@@ -551,7 +561,6 @@ export async function getLiveGroupState(
     materialResult.error,
     attemptResult.error,
     questionAttemptResult.error,
-    aiFeedbackResult.error,
     masteryResult.error,
     notificationResult.error,
     globalAnnouncementResult.error,
@@ -604,7 +613,6 @@ export async function getLiveGroupState(
   const materialRows = (materialResult.data ?? []) as MaterialRow[];
   const attempts = (attemptResult.data ?? []) as AttemptRow[];
   const questionAttempts = (questionAttemptResult.data ?? []) as QuestionAttemptRow[];
-  const aiFeedback = (aiFeedbackResult.data ?? []) as AIFeedbackRow[];
   const masterySnapshots = (masteryResult.data ?? []) as TopicMasteryRow[];
   const groupNotifications = (notificationResult.data ?? []) as NotificationRow[];
   const globalAnnouncements = (globalAnnouncementResult.data ?? []) as NotificationRow[];
@@ -694,19 +702,22 @@ export async function getLiveGroupState(
   const currentPracticeSet = visiblePracticeSets[0] ?? null;
 
   const weakTopicStudentMap = new Map<string, Set<string>>();
-  for (const feedback of aiFeedback) {
-    const attempt = attemptMap.get(feedback.attempt_id);
-    if (!attempt) {
+  for (const questionAttempt of questionAttempts) {
+    if ((questionAttempt.auto_score ?? 0) >= (questionAttempt.max_score ?? 0)) {
       continue;
     }
 
-    for (const topicId of feedback.weak_topics ?? []) {
-      if (!weakTopicStudentMap.has(topicId)) {
-        weakTopicStudentMap.set(topicId, new Set<string>());
-      }
-
-      weakTopicStudentMap.get(topicId)?.add(attempt.student_id);
+    const attempt = attemptMap.get(questionAttempt.attempt_id);
+    const topicId = questionMap.get(questionAttempt.question_id)?.topic_id;
+    if (!attempt || !topicId) {
+      continue;
     }
+
+    if (!weakTopicStudentMap.has(topicId)) {
+      weakTopicStudentMap.set(topicId, new Set<string>());
+    }
+
+    weakTopicStudentMap.get(topicId)?.add(attempt.student_id);
   }
 
   const studentMembers = memberships.filter((membership) => membership.role === "student");
@@ -728,10 +739,11 @@ export async function getLiveGroupState(
       const studentAttempts = attempts.filter((attempt) => attempt.student_id === membership.user_id);
       const attemptIds = new Set(studentAttempts.map((attempt) => attempt.id));
       const studentQuestionAttempts = questionAttempts.filter((questionAttempt) => attemptIds.has(questionAttempt.attempt_id));
-      const studentFeedback = aiFeedback.filter((feedback) => attemptIds.has(feedback.attempt_id));
-
       const weakTopicLabels = [...new Set(
-        studentFeedback.flatMap((feedback) => feedback.weak_topics ?? []),
+        studentQuestionAttempts
+          .filter((questionAttempt) => (questionAttempt.auto_score ?? 0) < (questionAttempt.max_score ?? 0))
+          .map((questionAttempt) => questionMap.get(questionAttempt.question_id)?.topic_id)
+          .filter((topicId): topicId is string => Boolean(topicId)),
       )]
         .map((topicId) => topicMap.get(topicId)?.title ?? topicId)
         .slice(0, 3);
@@ -772,9 +784,6 @@ export async function getLiveGroupState(
           .filter((questionAttempt) => questionAttempt.attempt_id === attempt.id)
           .map((questionAttempt) => {
             const question = liveQuestionById.get(questionAttempt.question_id);
-            const feedback = studentFeedback.find(
-              (entry) => entry.question_attempt_id === questionAttempt.id,
-            );
             const selectedOption =
               question?.type === "multiple_choice"
                 ? question.options.find((option) => option.id === questionAttempt.selected_option_id)
@@ -798,8 +807,8 @@ export async function getLiveGroupState(
                   : question?.modelAnswer?.trim() || "No saved correct answer",
               score: questionAttempt.auto_score ?? 0,
               maxScore: questionAttempt.max_score ?? 0,
-              summary: feedback?.summary ?? "",
-              explanation: feedback?.explanation ?? "",
+              summary: buildQuestionResultSummary(questionAttempt),
+              explanation: buildQuestionResultExplanation(question, questionAttempt),
             };
           });
 

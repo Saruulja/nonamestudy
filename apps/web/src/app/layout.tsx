@@ -14,7 +14,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "NoNameStudy",
-  description: "AI-powered exam preparation platform for friend groups",
+  description: "Study platform for friend groups",
 };
 
 export default function RootLayout({

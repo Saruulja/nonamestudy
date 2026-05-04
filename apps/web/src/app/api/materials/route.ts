@@ -9,10 +9,10 @@ function inferMaterialFormat(fileName: string, mimeType: string): MaterialFormat
   const lowerName = fileName.toLowerCase();
   const normalizedMimeType = mimeType.toLowerCase();
   if (lowerName.endsWith(".txt") || normalizedMimeType.startsWith("text/")) {
-    return "docx";
+    return "text";
   }
 
-  if (mimeType.startsWith("image/")) {
+  if (normalizedMimeType.startsWith("image/")) {
     return "image";
   }
 
@@ -32,7 +32,9 @@ function inferMaterialFormat(fileName: string, mimeType: string): MaterialFormat
     lowerName.endsWith(".png") ||
     lowerName.endsWith(".jpg") ||
     lowerName.endsWith(".jpeg") ||
-    lowerName.endsWith(".webp")
+    lowerName.endsWith(".webp") ||
+    lowerName.endsWith(".heic") ||
+    lowerName.endsWith(".heif")
   ) {
     return "image";
   }
@@ -183,7 +185,7 @@ export async function POST(request: Request) {
           group_id: viewer.groupId,
           topic_id: topicId,
           title,
-          format: "docx",
+          format: "text",
           storage_path: storagePath,
           ingestion_status: "processing",
           page_count: 1,

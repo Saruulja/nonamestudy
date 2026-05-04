@@ -185,19 +185,6 @@ create table if not exists public.question_attempts (
   created_at timestamptz not null default timezone('utc', now())
 );
 
-create table if not exists public.ai_feedback (
-  id uuid primary key default gen_random_uuid(),
-  attempt_id uuid not null references public.attempts(id) on delete cascade,
-  question_attempt_id uuid not null references public.question_attempts(id) on delete cascade,
-  summary text not null,
-  explanation text not null,
-  improvement_steps jsonb not null default '[]'::jsonb,
-  weak_topics jsonb not null default '[]'::jsonb,
-  citations jsonb not null default '[]'::jsonb,
-  insufficient_source boolean not null default false,
-  created_at timestamptz not null default timezone('utc', now())
-);
-
 create table if not exists public.topic_mastery_snapshots (
   id uuid primary key default gen_random_uuid(),
   group_id uuid not null references public.study_groups(id) on delete cascade,
@@ -281,7 +268,6 @@ alter table public.questions enable row level security;
 alter table public.question_options enable row level security;
 alter table public.attempts enable row level security;
 alter table public.question_attempts enable row level security;
-alter table public.ai_feedback enable row level security;
 alter table public.topic_mastery_snapshots enable row level security;
 alter table public.notification_events enable row level security;
 
@@ -472,24 +458,6 @@ with check (
       and attempt.student_id = auth.uid()
   )
 );
-
-create policy "students can read own ai feedback and admins can read group ai feedback"
-on public.ai_feedback
-for select
-using (
-  exists (
-    select 1
-    from public.attempts attempt
-    where attempt.id = ai_feedback.attempt_id
-      and (attempt.student_id = auth.uid() or public.is_group_admin(attempt.group_id))
-  )
-);
-
-create policy "service role manages ai feedback"
-on public.ai_feedback
-for all
-using (auth.role() = 'service_role')
-with check (auth.role() = 'service_role');
 
 create policy "students can read own mastery and admins can read group mastery"
 on public.topic_mastery_snapshots

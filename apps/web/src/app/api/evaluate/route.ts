@@ -1,20 +1,9 @@
-import { type MaterialFormat, type PracticeQuestion, type SubmissionAnswer } from "@nonamestudy/core";
+import { type PracticeQuestion, type SubmissionAnswer } from "@nonamestudy/core";
 import { NextResponse } from "next/server";
 
-import { runEvaluation, type LiveMaterialChunk } from "../../../lib/ai-evaluator";
+import { runEvaluation } from "../../../lib/ai-evaluator";
 import { ensureLiveStudyContent } from "../../../lib/live-group";
-import { chunkMaterialText, extractTextFromMaterial } from "../../../lib/material-ingestion";
 import { RequestAuthError, requireGroupViewer } from "../../../lib/request-auth";
-
-interface MaterialSourceRow {
-  id: string;
-  group_id: string;
-  topic_id: string | null;
-  title: string;
-  format: MaterialFormat;
-  storage_path: string;
-  ingestion_status: "processing" | "ready" | "failed";
-}
 
 interface QuestionRow {
   id: string;
@@ -93,18 +82,6 @@ function getQuestionIdsForPracticeSet(
   return typedQuestions.slice(0, questionLimit).map((question) => question.id);
 }
 
-function getEvaluationProvider() {
-  if (process.env.OPENAI_API_KEY) {
-    return "openai+fallback";
-  }
-
-  if ((process.env.OLLAMA_MODEL?.trim() || "llama3.2:3b").length > 0) {
-    return "ollama+fallback";
-  }
-
-  return "fallback";
-}
-
 export async function POST(request: Request) {
   try {
     const { supabase, viewer } = await requireGroupViewer(request);
@@ -178,18 +155,6 @@ export async function POST(request: Request) {
       }
     }
 
-    const { data: readyMaterials, error: materialsError } = await supabase
-      .from("materials")
-      .select("id, group_id, topic_id, title, format, storage_path, ingestion_status")
-      .eq("group_id", group.id)
-      .eq("ingestion_status", "ready");
-
-    if (materialsError) {
-      throw materialsError;
-    }
-
-    const liveChunks: LiveMaterialChunk[] = [];
-
     const { data: questionRowsData, error: questionRowsError } = await supabase
       .from("questions")
       .select("id, topic_id, question_type, prompt, difficulty, rubric, correct_answer_text, correct_option_id, sort_order")
@@ -216,37 +181,6 @@ export async function POST(request: Request) {
     const practiceQuestionPool = questionRows.map((question) => toPracticeQuestion(question, optionRows));
     const questionById = new Map(practiceQuestionPool.map((question) => [question.id, question]));
 
-    for (const material of (readyMaterials ?? []) as MaterialSourceRow[]) {
-      try {
-        const { data: fileBlob, error: downloadError } = await supabase.storage
-          .from("study-materials")
-          .download(material.storage_path);
-
-        if (downloadError) {
-          throw downloadError;
-        }
-
-        const arrayBuffer = await fileBlob.arrayBuffer();
-        const buffer = Buffer.from(arrayBuffer);
-        const extracted = await extractTextFromMaterial(buffer, material.format, material.title);
-        const chunks = chunkMaterialText(extracted.text, extracted.pageCount);
-
-        liveChunks.push(
-          ...chunks.map((chunk, index) => ({
-            id: `${material.id}-live-${index + 1}`,
-            materialId: material.id,
-            materialTitle: material.title,
-            topicId: material.topic_id ?? "",
-            page: chunk.page_number,
-            section: chunk.section_label,
-            excerpt: chunk.chunk_text,
-          })),
-        );
-      } catch {
-        // Skip unreadable materials during evaluation instead of failing the whole submission.
-      }
-    }
-
     const allowedQuestionIds = getQuestionIdsForPracticeSet(
       testMode,
       questionLimit,
@@ -256,7 +190,7 @@ export async function POST(request: Request) {
       allowedQuestionIds.includes(answer.questionId),
     );
 
-    const evaluation = await runEvaluation(filteredAnswers, liveChunks, allowedQuestionIds, practiceQuestionPool);
+    const evaluation = await runEvaluation(filteredAnswers, [], allowedQuestionIds, practiceQuestionPool);
 
     const { data: insertedAttempt, error: attemptError } = await supabase
       .from("attempts")
@@ -309,42 +243,6 @@ export async function POST(request: Request) {
       );
     }
 
-    const questionAttemptIdByQuestionId = new Map(
-      (insertedQuestionAttempts ?? []).map((entry) => [entry.question_id, entry.id]),
-    );
-
-    const feedbackRows = evaluation.answerFeedback
-      .map((feedback) => {
-        const questionAttemptId = questionAttemptIdByQuestionId.get(feedback.questionId);
-        if (!questionAttemptId) {
-          return null;
-        }
-
-        return {
-          attempt_id: insertedAttempt.id,
-          question_attempt_id: questionAttemptId,
-          summary: feedback.summary,
-          explanation: feedback.explanation,
-          improvement_steps: feedback.improvementSteps,
-          weak_topics: feedback.weakTopics,
-          citations: feedback.citations,
-          insufficient_source: feedback.insufficientSource ?? false,
-        };
-      })
-      .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
-
-    if (feedbackRows.length > 0) {
-      const { error: feedbackError } = await supabase.from("ai_feedback").insert(feedbackRows);
-      if (feedbackError) {
-        return NextResponse.json(
-          {
-            error: feedbackError.message,
-          },
-          { status: 500 },
-        );
-      }
-    }
-
     const masteryRows = topicRows
       .map((topic) => {
         const relevantFeedback = evaluation.answerFeedback.filter(
@@ -375,14 +273,12 @@ export async function POST(request: Request) {
       group_id: group.id,
       user_id: savedStudentId,
       event_type: "result_ready",
-      title: "AI feedback is ready",
+      title: "Test results are ready",
       body: `${practiceSetRow.title} has a new evaluation saved.`,
     });
 
     return NextResponse.json({
       evaluation,
-      provider: getEvaluationProvider(),
-      groundedChunkCount: liveChunks.length,
       savedAttemptId: insertedAttempt.id,
     });
   } catch (error) {

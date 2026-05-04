@@ -85,8 +85,36 @@ export async function POST(request: Request) {
         const buffer = Buffer.from(arrayBuffer);
         const extracted = await extractTextFromMaterial(buffer, material.format, material.title);
 
-        if (!extracted.text.trim()) {
-          throw new Error("No text could be extracted from this material.");
+        // For images, we still want the material to be usable even if OCR finds no text.
+        if (!extracted.text.trim() && material.format === "image") {
+          const { error: deleteError } = await supabase
+            .from("material_chunks")
+            .delete()
+            .eq("material_id", material.id);
+
+          if (deleteError) {
+            throw deleteError;
+          }
+
+          const { error: updateError } = await supabase
+            .from("materials")
+            .update({
+              ingestion_status: "ready",
+              page_count: extracted.pageCount,
+            })
+            .eq("id", material.id);
+
+          if (updateError) {
+            throw updateError;
+          }
+
+          results.push({
+            id: material.id,
+            title: material.title,
+            status: "ready",
+            chunks: 0,
+          });
+          continue;
         }
 
         const chunks = chunkMaterialText(extracted.text, extracted.pageCount);
